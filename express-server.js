@@ -59,12 +59,14 @@ app.use(session({
 
 // Routes
 const authRouter = require('./api/auth');
+const uaepassRouter = require('./api/uaepass');
 const ocrRouter = require('./api/ocr');
 const uploadRouter = require('./routes/uploadRoutes');
 const visitorsRouter = require('./api/visitors');
 const sessionRouter = require('./api/session');
 const complaintsRouter = require('./api/complaints');
 app.use('/api/auth', authRouter);
+app.use('/api/auth', uaepassRouter);
 app.use('/api/auth', sessionRouter);
 app.use('/api/ocr', ocrRouter);
 app.use('/api/upload', uploadRouter);

@@ -1,0 +1,225 @@
+const crypto = require('crypto');
+const express = require('express');
+const router = express.Router();
+
+const PENDING_STATE_TTL_MS = 10 * 60 * 1000;
+const PENDING_CODE_TTL_MS = 5 * 60 * 1000;
+
+const pendingStates = new Map();
+const pendingCodes = new Map();
+
+const getEnvValue = (key) => (process.env[key] || '').trim();
+
+const getUaePassConfig = (req) => {
+  const clientId = getEnvValue('UAEPASS_CLIENT_ID');
+  const clientSecret = getEnvValue('UAEPASS_CLIENT_SECRET');
+  const authorizeUrl = getEnvValue('UAEPASS_AUTHORIZE_URL');
+  const tokenUrl = getEnvValue('UAEPASS_TOKEN_URL');
+  const userinfoUrl = getEnvValue('UAEPASS_USERINFO_URL');
+  const redirectUri = getEnvValue('UAEPASS_REDIRECT_URI') || `${req.protocol}://${req.get('host')}/auth/uaepass/callback`;
+
+  const missing = [
+    ['UAEPASS_CLIENT_ID', clientId],
+    ['UAEPASS_CLIENT_SECRET', clientSecret],
+    ['UAEPASS_AUTHORIZE_URL', authorizeUrl],
+    ['UAEPASS_TOKEN_URL', tokenUrl],
+    ['UAEPASS_USERINFO_URL', userinfoUrl],
+  ].filter(([, value]) => !value).map(([name]) => name);
+
+  if (missing.length) {
+    throw new Error(`Missing UAE PASS configuration: ${missing.join(', ')}`);
+  }
+
+  return {
+    clientId,
+    clientSecret,
+    authorizeUrl,
+    tokenUrl,
+    userinfoUrl,
+    redirectUri,
+  };
+};
+
+const sanitizeProfile = (profile = {}) => {
+  const safeName =
+    profile.name ||
+    [profile.given_name, profile.family_name].filter(Boolean).join(' ').trim() ||
+    profile.full_name ||
+    '';
+
+  const safeEmail = profile.email || profile.mail || '';
+  const safePhone =
+    profile.phone_number || profile.phone || profile.mobile || profile.mobile_number || '';
+
+  const emiratesId =
+    profile.emiratesId ||
+    profile.emirates_id ||
+    profile.id ||
+    profile.uid ||
+    '';
+
+  return {
+    emiratesId,
+    name: safeName,
+    email: safeEmail,
+    phone: safePhone,
+    nationality: profile.nationality || profile.country || '',
+    raw: profile,
+  };
+};
+
+const buildAuthorizeUrl = (config, state) => {
+  const url = new URL(config.authorizeUrl);
+  const scope = getEnvValue('UAEPASS_SCOPE') || 'openid profile email phone';
+
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('client_id', config.clientId);
+  url.searchParams.set('redirect_uri', config.redirectUri);
+  url.searchParams.set('scope', scope);
+  url.searchParams.set('state', state);
+  url.searchParams.set('nonce', crypto.randomBytes(16).toString('hex'));
+
+  return url.toString();
+};
+
+const getAppDeepLink = () => {
+  const scheme = (process.env.EXPO_PUBLIC_DEEP_LINK_SCHEME || process.env.APP_DEEP_LINK_SCHEME || 'myapp').trim();
+  return `${scheme}://uaepass/callback`;
+};
+
+const createOneTimeCode = (profile) => {
+  const code = crypto.randomBytes(24).toString('hex');
+  const expiresAt = Date.now() + PENDING_CODE_TTL_MS;
+  pendingCodes.set(code, { profile, expiresAt });
+  return code;
+};
+
+router.get('/uaepass/start', (req, res) => {
+  try {
+    const config = getUaePassConfig(req);
+    const state = crypto.randomBytes(32).toString('hex');
+    const authorizeUrl = buildAuthorizeUrl(config, state);
+
+    pendingStates.set(state, {
+      redirectUri: config.redirectUri,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + PENDING_STATE_TTL_MS,
+    });
+
+    return res.json({
+      success: true,
+      authorizeUrl,
+      state,
+      redirectUri: config.redirectUri,
+    });
+  } catch (error) {
+    return res.status(503).json({
+      success: false,
+      message: error.message || 'UAE PASS is not configured yet.',
+    });
+  }
+});
+
+router.get('/uaepass/callback', async (req, res) => {
+  try {
+    const { code, state, error, error_description } = req.query;
+    const stateValue = typeof state === 'string' ? state : '';
+
+    if (error) {
+      const appUrl = `${getAppDeepLink()}?error=${encodeURIComponent(String(error))}`;
+      return res.type('html').send(`<!doctype html><html><body><script>window.location='${appUrl}';</script></body></html>`);
+    }
+
+    if (!code || !stateValue) {
+      const appUrl = `${getAppDeepLink()}?error=${encodeURIComponent('Invalid authorization response')}`;
+      return res.type('html').send(`<!doctype html><html><body><script>window.location='${appUrl}';</script></body></html>`);
+    }
+
+    const pendingState = pendingStates.get(stateValue);
+    if (!pendingState || Date.now() > pendingState.expiresAt) {
+      pendingStates.delete(stateValue);
+      const appUrl = `${getAppDeepLink()}?error=${encodeURIComponent('Invalid OAuth state')}`;
+      return res.type('html').send(`<!doctype html><html><body><script>window.location='${appUrl}';</script></body></html>`);
+    }
+    pendingStates.delete(stateValue);
+
+    const config = getUaePassConfig(req);
+    const tokenResponse = await fetch(config.tokenUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: config.clientId,
+        client_secret: config.clientSecret,
+        code: String(code),
+        redirect_uri: config.redirectUri,
+      }),
+    });
+
+    const tokenData = await tokenResponse.json().catch(() => ({}));
+    if (!tokenResponse.ok || !tokenData.access_token) {
+      const appUrl = `${getAppDeepLink()}?error=${encodeURIComponent('Token exchange failed')}`;
+      return res.type('html').send(`<!doctype html><html><body><script>window.location='${appUrl}';</script></body></html>`);
+    }
+
+    const userInfoResponse = await fetch(config.userinfoUrl, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${tokenData.access_token}`,
+        Accept: 'application/json',
+      },
+    });
+
+    const userInfo = await userInfoResponse.json().catch(() => ({}));
+    if (!userInfoResponse.ok) {
+      const appUrl = `${getAppDeepLink()}?error=${encodeURIComponent('Profile retrieval failed')}`;
+      return res.type('html').send(`<!doctype html><html><body><script>window.location='${appUrl}';</script></body></html>`);
+    }
+
+    const sanitizedProfile = sanitizeProfile(userInfo);
+    if (!sanitizedProfile.name && !sanitizedProfile.email) {
+      const appUrl = `${getAppDeepLink()}?error=${encodeURIComponent('Invalid UAE PASS profile')}`;
+      return res.type('html').send(`<!doctype html><html><body><script>window.location='${appUrl}';</script></body></html>`);
+    }
+
+    const mobileCode = createOneTimeCode(sanitizedProfile);
+    const appUrl = `${getAppDeepLink()}?code=${encodeURIComponent(mobileCode)}`;
+
+    return res.type('html').send(`<!doctype html><html><body><script>window.location='${appUrl}';</script></body></html>`);
+  } catch (error) {
+    const appUrl = `${getAppDeepLink()}?error=${encodeURIComponent(error.message || 'UAE PASS authentication failed')}`;
+    return res.type('html').send(`<!doctype html><html><body><script>window.location='${appUrl}';</script></body></html>`);
+  }
+});
+
+router.post('/uaepass/complete', (req, res) => {
+  const { code } = req.body || {};
+
+  if (!code || typeof code !== 'string') {
+    return res.status(400).json({
+      success: false,
+      message: 'Missing UAE PASS code.',
+    });
+  }
+
+  const pending = pendingCodes.get(code);
+  if (!pending || Date.now() > pending.expiresAt) {
+    pendingCodes.delete(code);
+    return res.status(401).json({
+      success: false,
+      message: 'Expired or invalid authentication code.',
+    });
+  }
+
+  pendingCodes.delete(code);
+
+  return res.json({
+    success: true,
+    profile: pending.profile,
+  });
+});
+
+module.exports = router;
