@@ -10,21 +10,25 @@ const pendingCodes = new Map();
 
 const getEnvValue = (key) => (process.env[key] || '').trim();
 
+const UAE_PASS_REQUIRED_KEYS = [
+  'UAEPASS_CLIENT_ID',
+  'UAEPASS_CLIENT_SECRET',
+  'UAEPASS_AUTHORIZE_URL',
+  'UAEPASS_TOKEN_URL',
+  'UAEPASS_USERINFO_URL',
+];
+
+const getMissingUaePassConfig = () => UAE_PASS_REQUIRED_KEYS.filter((key) => !getEnvValue(key));
+
 const getUaePassConfig = (req) => {
   const clientId = getEnvValue('UAEPASS_CLIENT_ID');
   const clientSecret = getEnvValue('UAEPASS_CLIENT_SECRET');
   const authorizeUrl = getEnvValue('UAEPASS_AUTHORIZE_URL');
   const tokenUrl = getEnvValue('UAEPASS_TOKEN_URL');
   const userinfoUrl = getEnvValue('UAEPASS_USERINFO_URL');
-  const redirectUri = getEnvValue('UAEPASS_REDIRECT_URI') || `${req.protocol}://${req.get('host')}/auth/uaepass/callback`;
+  const redirectUri = getEnvValue('UAEPASS_REDIRECT_URI') || `${req.protocol}://${req.get('host')}/api/auth/uaepass/callback`;
 
-  const missing = [
-    ['UAEPASS_CLIENT_ID', clientId],
-    ['UAEPASS_CLIENT_SECRET', clientSecret],
-    ['UAEPASS_AUTHORIZE_URL', authorizeUrl],
-    ['UAEPASS_TOKEN_URL', tokenUrl],
-    ['UAEPASS_USERINFO_URL', userinfoUrl],
-  ].filter(([, value]) => !value).map(([name]) => name);
+  const missing = getMissingUaePassConfig();
 
   if (missing.length) {
     throw new Error(`Missing UAE PASS configuration: ${missing.join(', ')}`);
@@ -93,6 +97,22 @@ const createOneTimeCode = (profile) => {
   pendingCodes.set(code, { profile, expiresAt });
   return code;
 };
+
+router.get('/uaepass/status', (req, res) => {
+  const missing = getMissingUaePassConfig();
+  const configured = missing.length === 0;
+  const redirectUri = getEnvValue('UAEPASS_REDIRECT_URI') || `${req.protocol}://${req.get('host')}/api/auth/uaepass/callback`;
+
+  return res.json({
+    success: true,
+    configured,
+    missing,
+    redirectUri,
+    message: configured
+      ? 'UAE PASS is configured.'
+      : `Missing UAE PASS configuration: ${missing.join(', ')}`,
+  });
+});
 
 router.get('/uaepass/start', (req, res) => {
   try {
