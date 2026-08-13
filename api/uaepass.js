@@ -10,12 +10,10 @@ const pendingCodes = new Map();
 
 const getEnvValue = (key) => (process.env[key] || '').trim();
 
+const DEFAULT_UAEPASS_BASE_URL = 'https://id.uaepass.ae/idshub';
+
 const UAE_PASS_REQUIRED_KEYS = [
   'UAEPASS_CLIENT_ID',
-  'UAEPASS_CLIENT_SECRET',
-  'UAEPASS_AUTHORIZE_URL',
-  'UAEPASS_TOKEN_URL',
-  'UAEPASS_USERINFO_URL',
 ];
 
 const getMissingUaePassConfig = () => UAE_PASS_REQUIRED_KEYS.filter((key) => !getEnvValue(key));
@@ -23,9 +21,10 @@ const getMissingUaePassConfig = () => UAE_PASS_REQUIRED_KEYS.filter((key) => !ge
 const getUaePassConfig = (req) => {
   const clientId = getEnvValue('UAEPASS_CLIENT_ID');
   const clientSecret = getEnvValue('UAEPASS_CLIENT_SECRET');
-  const authorizeUrl = getEnvValue('UAEPASS_AUTHORIZE_URL');
-  const tokenUrl = getEnvValue('UAEPASS_TOKEN_URL');
-  const userinfoUrl = getEnvValue('UAEPASS_USERINFO_URL');
+  const baseUrl = getEnvValue('UAEPASS_BASE_URL') || DEFAULT_UAEPASS_BASE_URL;
+  const authorizeUrl = getEnvValue('UAEPASS_AUTHORIZE_URL') || `${baseUrl}/authorize`;
+  const tokenUrl = getEnvValue('UAEPASS_TOKEN_URL') || `${baseUrl}/token`;
+  const userinfoUrl = getEnvValue('UAEPASS_USERINFO_URL') || `${baseUrl}/userinfo`;
   const redirectUri = getEnvValue('UAEPASS_REDIRECT_URI') || `${req.protocol}://${req.get('host')}/api/auth/uaepass/callback`;
 
   const missing = getMissingUaePassConfig();
@@ -170,13 +169,20 @@ router.get('/uaepass/callback', async (req, res) => {
         'Content-Type': 'application/x-www-form-urlencoded',
         Accept: 'application/json',
       },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        client_id: config.clientId,
-        client_secret: config.clientSecret,
-        code: String(code),
-        redirect_uri: config.redirectUri,
-      }),
+      body: (() => {
+        const params = new URLSearchParams({
+          grant_type: 'authorization_code',
+          client_id: config.clientId,
+          code: String(code),
+          redirect_uri: config.redirectUri,
+        });
+
+        if (config.clientSecret) {
+          params.set('client_secret', config.clientSecret);
+        }
+
+        return params;
+      })(),
     });
 
     const tokenData = await tokenResponse.json().catch(() => ({}));
