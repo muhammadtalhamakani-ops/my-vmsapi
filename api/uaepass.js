@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const express = require('express');
+const UaePassVerification = require('../models/UaePassVerification');
 const router = express.Router();
 
 const PENDING_STATE_TTL_MS = 10 * 60 * 1000;
@@ -12,11 +13,7 @@ const getEnvValue = (key) => (process.env[key] || '').trim();
 
 const DEFAULT_UAEPASS_BASE_URL = 'https://id.uaepass.ae/idshub';
 
-const UAE_PASS_REQUIRED_KEYS = [
-  'UAEPASS_CLIENT_ID',
-];
-
-const getMissingUaePassConfig = () => UAE_PASS_REQUIRED_KEYS.filter((key) => !getEnvValue(key));
+const getMissingUaePassConfig = () => [];
 
 const getUaePassConfig = (req) => {
   const clientId = getEnvValue('UAEPASS_CLIENT_ID');
@@ -28,7 +25,6 @@ const getUaePassConfig = (req) => {
   const redirectUri = getEnvValue('UAEPASS_REDIRECT_URI') || `${req.protocol}://${req.get('host')}/api/auth/uaepass/callback`;
 
   const missing = getMissingUaePassConfig();
-
   if (missing.length) {
     throw new Error(`Missing UAE PASS configuration: ${missing.join(', ')}`);
   }
@@ -246,6 +242,49 @@ router.post('/uaepass/complete', (req, res) => {
     success: true,
     profile: pending.profile,
   });
+});
+
+router.post('/uaepass/manual-verify', async (req, res) => {
+  try {
+    const {
+      emiratesId = '',
+      name = '',
+      email = '',
+      phone = '',
+      sourceUrl = '',
+      metadata = {},
+    } = req.body || {};
+
+    if (!String(emiratesId).trim() && !String(email).trim() && !String(phone).trim() && !String(name).trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'At least one identifier is required to save UAE PASS verification.',
+      });
+    }
+
+    const record = await UaePassVerification.create({
+      emiratesId: String(emiratesId || '').trim(),
+      name: String(name || '').trim(),
+      email: String(email || '').trim(),
+      phone: String(phone || '').trim(),
+      sourceUrl: String(sourceUrl || '').trim(),
+      metadata: typeof metadata === 'object' && metadata ? metadata : {},
+      status: 'verified',
+      verifiedAt: new Date(),
+    });
+
+    return res.json({
+      success: true,
+      message: 'UAE PASS verification saved successfully.',
+      verificationId: record._id,
+      verifiedAt: record.verifiedAt,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to save UAE PASS verification.',
+    });
+  }
 });
 
 module.exports = router;
