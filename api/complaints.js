@@ -140,7 +140,7 @@ router.post('/', upload.single('file'), async (req, res) => {
 router.patch('/:ticket', authMiddleware, async (req, res) => {
   try {
     const ticketParam = String(req.params.ticket || '').trim().toUpperCase();
-    const complaint = await Complaint.findOne({ ticket: ticketParam, userId: req.userId });
+    const complaint = await Complaint.findOne({ ticket: ticketParam });
     if (!complaint) {
       return res.status(404).json({ success: false, message: 'Complaint not found.' });
     }
