@@ -48,6 +48,26 @@ async function buildTicketNumber() {
   return `CMP-${datePart}-${sequence}`;
 }
 
+router.get('/track/:ticket', async (req, res) => {
+  try {
+    const ticketParam = String(req.params.ticket || '').trim().toUpperCase();
+
+    if (!ticketParam) {
+      return res.status(400).json({ success: false, message: 'Ticket number is required.' });
+    }
+
+    const complaint = await Complaint.findOne({ ticket: ticketParam }).lean();
+
+    if (!complaint) {
+      return res.status(404).json({ success: false, message: 'No complaint found for this ticket number.' });
+    }
+
+    return res.json({ success: true, complaint });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: 'Unable to track complaint right now.' });
+  }
+});
+
 router.get('/', authMiddleware, async (req, res) => {
   try {
     const complaints = await Complaint.find({ userId: req.userId }).sort({ createdAt: -1 }).lean();

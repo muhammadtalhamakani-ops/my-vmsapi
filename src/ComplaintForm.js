@@ -108,9 +108,7 @@ function ComplaintForm({ onBackToDashboard }) {
     setTrackedComplaint(null);
 
     try {
-      const response = await fetch(apiUrl('/api/complaints'), {
-        credentials: 'include',
-      });
+      const response = await fetch(apiUrl(`/api/complaints/track/${encodeURIComponent(normalizedTicket)}`));
       const data = await response.json();
 
       if (!data.success) {
@@ -118,16 +116,7 @@ function ComplaintForm({ onBackToDashboard }) {
         return;
       }
 
-      const match = (data.complaints || []).find(
-        (item) => String(item.ticket || '').toUpperCase() === normalizedTicket,
-      );
-
-      if (!match) {
-        setTrackError('No complaint found for this ticket number.');
-        return;
-      }
-
-      setTrackedComplaint(match);
+      setTrackedComplaint(data.complaint);
     } catch (error) {
       setTrackError('Unable to track complaint right now.');
     } finally {
