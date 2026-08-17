@@ -37,9 +37,7 @@ function ComplaintTrack({ onBackToDashboard }) {
     setLoading(true);
     setError('');
     try {
-      const response = await fetch(apiUrl('/api/complaints'), {
-        credentials: 'include',
-      });
+      const response = await fetch(apiUrl('/api/complaints/public'));
       const data = await response.json();
       if (data.success) {
         setComplaints(data.complaints || []);

@@ -68,6 +68,15 @@ router.get('/track/:ticket', async (req, res) => {
   }
 });
 
+router.get('/public', async (req, res) => {
+  try {
+    const complaints = await Complaint.find({}).sort({ createdAt: -1 }).lean();
+    return res.json({ success: true, complaints });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: 'Failed to load complaints.' });
+  }
+});
+
 router.get('/', authMiddleware, async (req, res) => {
   try {
     const complaints = await Complaint.find({ userId: req.userId }).sort({ createdAt: -1 }).lean();
