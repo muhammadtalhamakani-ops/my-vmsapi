@@ -137,7 +137,7 @@ router.post('/', upload.single('file'), async (req, res) => {
   }
 });
 
-router.patch('/:ticket', authMiddleware, async (req, res) => {
+router.patch('/:ticket', async (req, res) => {
   try {
     const ticketParam = String(req.params.ticket || '').trim().toUpperCase();
     const complaint = await Complaint.findOne({ ticket: ticketParam });

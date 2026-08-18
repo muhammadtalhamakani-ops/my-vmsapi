@@ -90,7 +90,6 @@ function ComplaintTrack({ onBackToDashboard }) {
       const response = await fetch(apiUrl(`/api/complaints/${encodeURIComponent(ticket)}`), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
         body: JSON.stringify(payload),
       });
       const data = await response.json();
